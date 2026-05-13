@@ -1,0 +1,262 @@
+# User Registry Website with Hometown Map
+
+Build a full-stack Next.js 14 app where users register with personal details, pin their hometown on an interactive Leaflet map, and all data is persisted in Supabase (PostgreSQL). Deployable to Vercel.
+
+## User Review Required
+
+> [!IMPORTANT]
+> **Tailwind CSS**: You requested Tailwind CSS — the `create-next-app` setup will include it automatically. Confirming you're happy with the latest version bundled by `create-next-app` (v4.x).
+
+> [!IMPORTANT]
+> **Supabase Project**: You will need a Supabase account and project created beforehand. The plan assumes you'll supply the `SUPABASE_URL` and `SUPABASE_ANON_KEY` from your Supabase dashboard. If you don't have one yet, I'll include steps in the README.
+
+> [!WARNING]
+> **No authentication** is included in this version — the app is an open registry. Anyone can submit and view entries. If you want auth (login/signup), let me know and I'll add it as a follow-up phase.
+
+## Open Questions
+
+> [!IMPORTANT]
+> **Reverse Geocoding**: When a user clicks the map to drop a pin, should the app auto-fill the "hometown" and "country" fields via reverse geocoding (free Nominatim API), or should the user always type them manually? **I'll default to auto-fill via Nominatim** unless you say otherwise.
+
+## Proposed Changes
+
+The project will be scaffolded at `d:\Projects\Databaseprac` (your current workspace).
+
+---
+
+### 1. Project Scaffolding
+
+#### [NEW] Next.js project root
+
+```bash
+npx -y create-next-app@latest ./ --ts --tailwind --eslint --app --src-dir --import-alias "@/*" --use-npm
+```
+
+This gives us:
+- TypeScript + App Router
+- Tailwind CSS pre-configured
+- `src/` directory structure
+- `@/*` import aliases
+
+---
+
+### 2. Dependencies
+
+```bash
+npm install @supabase/supabase-js react-leaflet leaflet leaflet-defaulticon-compatibility
+npm install -D @types/leaflet
+```
+
+| Package | Purpose |
+|---|---|
+| `@supabase/supabase-js` | Supabase client for DB queries (no auth needed for this use-case, so we skip `@supabase/ssr`) |
+| `react-leaflet` + `leaflet` | Interactive map component |
+| `leaflet-defaulticon-compatibility` | Fix Leaflet marker icon paths in bundlers |
+| `@types/leaflet` | TypeScript types for Leaflet |
+
+---
+
+### 3. Environment & Config
+
+#### [NEW] `.env.example`
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key-here
+```
+
+#### [NEW] `.env.local` (git-ignored, user creates manually)
+Same variables with real values.
+
+---
+
+### 4. Database
+
+#### [NEW] `supabase/migration.sql`
+
+```sql
+CREATE TABLE users (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  full_name   TEXT NOT NULL,
+  email       TEXT UNIQUE NOT NULL,
+  age         INTEGER,
+  gender      TEXT,
+  bio         TEXT,
+  hometown    TEXT,
+  latitude    DOUBLE PRECISION,
+  longitude   DOUBLE PRECISION,
+  country     TEXT,
+  created_at  TIMESTAMPTZ DEFAULT now()
+);
+
+-- Enable Row Level Security (allow all for public registry)
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Allow public read"  ON users FOR SELECT USING (true);
+CREATE POLICY "Allow public insert" ON users FOR INSERT WITH CHECK (true);
+```
+
+Inline comments in the file will explain each column type.
+
+---
+
+### 5. Supabase Client
+
+#### [NEW] `src/lib/supabase.ts`
+
+Simple browser client using `@supabase/supabase-js` `createClient()`. No SSR cookie handling needed since we're not using Supabase Auth.
+
+---
+
+### 6. API Routes (Next.js Route Handlers)
+
+#### [NEW] `src/app/api/users/route.ts`
+
+| Method | Behavior |
+|---|---|
+| `GET` | Returns all users as JSON (SELECT * with ORDER BY created_at DESC) |
+| `POST` | Validates payload → inserts into `users` table → returns created record |
+
+Validation:
+- `full_name` required, non-empty
+- `email` required, valid format, unique (DB constraint handles duplicate)
+- `age` optional, must be positive integer if provided
+- `latitude`/`longitude` optional but must be valid range if provided
+
+---
+
+### 7. Components
+
+#### [NEW] `src/components/MapPicker.tsx`
+- Client component (`"use client"`)
+- Uses `react-leaflet` `MapContainer`, `TileLayer`, `Marker`, `useMapEvents`
+- Click anywhere to drop/move a pin
+- Calls `onLocationSelect(lat, lng, hometown, country)` callback
+- Reverse geocoding via Nominatim on pin drop to auto-populate hometown/country
+- Imported via `next/dynamic` with `ssr: false` to avoid `window is not defined`
+
+#### [NEW] `src/components/RegistrationForm.tsx`
+- Client component with form state management
+- All fields from the schema (full_name, email, age, gender, bio, hometown, latitude, longitude, country)
+- Embedded `MapPicker` for location selection
+- Client-side validation + error display
+- Submits to `POST /api/users`
+- Success/error toast feedback
+
+#### [NEW] `src/components/UserCard.tsx`
+- Displays a single user's info in a styled card
+- Shows name, email, age, gender, bio, hometown, country
+
+#### [NEW] `src/components/UsersMap.tsx`
+- Client component showing all users' pins on a world map
+- Each marker has a popup with user details
+- Also loaded via `next/dynamic` with `ssr: false`
+
+#### [NEW] `src/components/Navbar.tsx`
+- Navigation bar with links: Home (register) and Records (view all)
+- Sticky header with glass-morphism effect
+
+---
+
+### 8. Pages
+
+#### [MODIFY] `src/app/layout.tsx`
+- Add Google Font (Inter/Outfit)
+- Add Navbar component
+- Dark-mode gradient background
+- SEO meta tags
+
+#### [MODIFY] `src/app/page.tsx` — Home / Registration
+- Hero section with title + description
+- Embedded `RegistrationForm` component
+
+#### [NEW] `src/app/records/page.tsx` — Records
+- Server component that fetches users via `GET /api/users` (or direct Supabase query)
+- Renders `UsersMap` showing all pins
+- Renders list of `UserCard` components below the map
+- Search/filter by name (client-side)
+
+---
+
+### 9. Styling & Design System
+
+#### [MODIFY] `src/app/globals.css`
+- Custom CSS variables for dark theme
+- Glass-morphism card styles
+- Smooth animations and transitions
+- Map container styling
+
+**Design Direction:**
+- Dark mode with deep indigo/purple gradient backgrounds
+- Glass-morphism cards with frosted borders
+- Accent color: vibrant cyan/teal (`#06b6d4`)
+- Smooth hover animations on cards and buttons
+- Map with dark tile layer for aesthetic consistency
+- Typography: Inter font family
+
+---
+
+### 10. Documentation
+
+#### [NEW] `README.md`
+Step-by-step guide:
+1. Prerequisites (Node.js, Supabase account)
+2. Clone the repo
+3. Create Supabase project + run migration SQL
+4. Set environment variables
+5. `npm install` → `npm run dev`
+6. Deploy to Vercel (env vars in dashboard)
+
+---
+
+### 11. File Tree (Final)
+
+```
+d:\Projects\Databaseprac\
+├── .env.example
+├── .env.local              (git-ignored, user creates)
+├── README.md
+├── supabase/
+│   └── migration.sql
+├── src/
+│   ├── lib/
+│   │   └── supabase.ts
+│   ├── components/
+│   │   ├── Navbar.tsx
+│   │   ├── MapPicker.tsx
+│   │   ├── RegistrationForm.tsx
+│   │   ├── UserCard.tsx
+│   │   └── UsersMap.tsx
+│   └── app/
+│       ├── layout.tsx
+│       ├── page.tsx
+│       ├── globals.css
+│       ├── records/
+│       │   └── page.tsx
+│       └── api/
+│           └── users/
+│               └── route.ts
+├── next.config.ts
+├── tailwind.config.ts
+├── tsconfig.json
+└── package.json
+```
+
+---
+
+## Verification Plan
+
+### Automated Tests
+1. **Build check**: `npm run build` — must complete without errors
+2. **Dev server**: `npm run dev` — pages load at `localhost:3000`
+3. **Browser verification**: 
+   - Navigate to home page → form renders with map
+   - Click map → pin drops, hometown/country auto-fill
+   - Submit form → success feedback (requires Supabase credentials)
+   - Navigate to `/records` → users list and map render
+
+### Manual Verification
+- **You** will need to:
+  1. Create a Supabase project and run the migration SQL
+  2. Add credentials to `.env.local`
+  3. Test a full registration flow
+  4. Verify records appear on the `/records` page
+  5. Deploy to Vercel and confirm it works in production
